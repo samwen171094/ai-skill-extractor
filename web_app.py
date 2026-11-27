@@ -1,12 +1,12 @@
 """
-AI Job-Skill Extractor v2 — with skill gap analysis
+AI Job-Skill Extractor v3 — skill gap analysis with match score
 Runs with Python standard library only. No pip install needed.
 
 Usage:
   1. Double-click this file (or run: python web_app.py)
   2. Open browser: http://localhost:8000
   3. Paste API key, a job description, and your own skills
-  4. See which required skills you have and which you are missing
+  4. See match score, skills you have/missing, and what to learn first
 """
 import json
 import urllib.request
@@ -45,6 +45,12 @@ PAGE = """<!DOCTYPE html>
   .tag.miss { background: #ffe0b2; color: #e65100; }
   .err { color: #dc2626; margin-top: 12px; }
   .note { font-size: 12px; color: #888; }
+  .score { text-align: center; padding: 20px; background: #e3f2fd;
+    border-radius: 8px; margin-bottom: 16px; }
+  .score .num { font-size: 44px; font-weight: bold; color: #1565c0; }
+  .score .label { font-size: 14px; color: #555; }
+  .priority { background: #f3e5f5; padding: 16px; border-radius: 8px;
+    margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -64,6 +70,10 @@ PAGE = """<!DOCTYPE html>
 <button onclick="analyze()">Analyze gap</button>
 
 <div class="result" id="result">
+  <div class="score">
+    <div class="num" id="score">0%</div>
+    <div class="label">match with this job</div>
+  </div>
   <div class="box have">
     <h3>Skills you already have</h3>
     <div id="have"></div>
@@ -71,6 +81,10 @@ PAGE = """<!DOCTYPE html>
   <div class="box missing">
     <h3>Skills you need to learn</h3>
     <div id="missing"></div>
+  </div>
+  <div class="priority">
+    <h3 style="margin-top:0;font-size:16px;">Learn these first</h3>
+    <div id="priority"></div>
   </div>
 </div>
 <div class="err" id="err"></div>
@@ -101,6 +115,9 @@ function analyze() {
       data.have.length ? data.have.map(s => '<span class="tag have">' + s + '</span>').join('') : '<i>None matched</i>';
     document.getElementById('missing').innerHTML =
       data.missing.length ? data.missing.map(s => '<span class="tag miss">' + s + '</span>').join('') : '<i>Nothing missing!</i>';
+    document.getElementById('score').textContent = data.score + '%';
+    document.getElementById('priority').innerHTML =
+      data.priority.length ? data.priority.map((s, i) => '<span class="tag miss">' + (i+1) + '. ' + s + '</span>').join('') : '<i>Nothing to learn!</i>';
     result.style.display = 'block';
   })
   .catch(e => { err.textContent = 'Request failed: ' + e; });
@@ -173,7 +190,11 @@ class Handler(BaseHTTPRequestHandler):
                     have.append(skill)
                 else:
                     missing.append(skill)
-            out = {"have": have, "missing": missing}
+            total = len(required)
+            score = round(len(have) / total * 100) if total else 0
+            priority = missing[:3]
+            out = {"have": have, "missing": missing,
+                   "score": score, "priority": priority}
         except Exception as e:
             out = {"error": str(e)}
         self.send_response(200)
