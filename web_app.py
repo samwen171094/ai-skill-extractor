@@ -1,11 +1,12 @@
 """
-AI Job-Skill Extractor — Web version
+AI Job-Skill Extractor v2 — with skill gap analysis
 Runs with Python standard library only. No pip install needed.
 
 Usage:
   1. Double-click this file (or run: python web_app.py)
   2. Open browser: http://localhost:8000
-  3. Paste your Zhipu API key, paste a job description, click Extract
+  3. Paste API key, a job description, and your own skills
+  4. See which required skills you have and which you are missing
 """
 import json
 import urllib.request
@@ -19,52 +20,66 @@ PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>AI Job-Skill Extractor</title>
+<title>AI Job-Skill Gap Analyzer</title>
 <style>
-  body { font-family: "Segoe UI", Arial, sans-serif; max-width: 760px;
+  body { font-family: "Segoe UI", Arial, sans-serif; max-width: 780px;
          margin: 30px auto; padding: 0 20px; color: #222; }
   h1 { font-size: 24px; }
   .sub { color: #666; margin-bottom: 24px; }
   label { display: block; font-weight: bold; margin: 14px 0 6px; }
   input, textarea { width: 100%; padding: 10px; font-size: 14px;
     border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; }
-  textarea { height: 150px; resize: vertical; }
+  textarea { height: 130px; resize: vertical; }
   button { margin-top: 16px; padding: 12px 24px; font-size: 15px;
     background: #2563eb; color: white; border: none; border-radius: 6px;
     cursor: pointer; }
   button:hover { background: #1d4ed8; }
-  .result { margin-top: 24px; padding: 16px; background: #f1f5f9;
-    border-radius: 8px; display: none; }
-  .result h3 { margin-top: 0; }
-  .skill { display: inline-block; background: #dbeafe; color: #1e40af;
-    padding: 5px 12px; margin: 4px; border-radius: 16px; font-size: 14px; }
+  .result { margin-top: 24px; display: none; }
+  .box { padding: 16px; border-radius: 8px; margin-bottom: 12px; }
+  .have { background: #e8f5e9; }
+  .missing { background: #fff3e0; }
+  .box h3 { margin-top: 0; font-size: 16px; }
+  .tag { display: inline-block; padding: 5px 12px; margin: 4px;
+    border-radius: 16px; font-size: 14px; }
+  .tag.have { background: #c8e6c9; color: #1b5e20; }
+  .tag.miss { background: #ffe0b2; color: #e65100; }
   .err { color: #dc2626; margin-top: 12px; }
   .note { font-size: 12px; color: #888; }
 </style>
 </head>
 <body>
-<h1>AI Job-Skill Extractor</h1>
-<div class="sub">Paste a job description, and the AI extracts the required skills as a list.</div>
+<h1>AI Job-Skill Gap Analyzer</h1>
+<div class="sub">Paste a job description and your own skills. See what you already have and what you need to learn.</div>
 
 <label>Your Zhipu API Key</label>
 <input type="password" id="key" placeholder="paste your API key here (not saved)">
 <div class="note">Your key is used only for this request and is never stored.</div>
 
 <label>Job Description</label>
-<textarea id="jd" placeholder="Paste a job description here...">Assist in developing websites and software applications. Basic knowledge of HTML, CSS and JavaScript. Familiarity with Python or Java.</textarea>
+<textarea id="jd" placeholder="Paste a job description here...">Assist in developing websites and software applications. Basic knowledge of HTML, CSS and JavaScript. Familiarity with Python or Java. Experience with Git is a plus.</textarea>
 
-<button onclick="extract()">Extract skills</button>
+<label>Your skills (comma separated)</label>
+<input type="text" id="mine" value="Python, C, Git, HTML" placeholder="e.g. Python, C, Git, HTML">
+
+<button onclick="analyze()">Analyze gap</button>
 
 <div class="result" id="result">
-  <h3>Extracted skills</h3>
-  <div id="skills"></div>
+  <div class="box have">
+    <h3>Skills you already have</h3>
+    <div id="have"></div>
+  </div>
+  <div class="box missing">
+    <h3>Skills you need to learn</h3>
+    <div id="missing"></div>
+  </div>
 </div>
 <div class="err" id="err"></div>
 
 <script>
-function extract() {
+function analyze() {
   const key = document.getElementById('key').value.trim();
   const jd = document.getElementById('jd').value.trim();
+  const mine = document.getElementById('mine').value.trim();
   const err = document.getElementById('err');
   const result = document.getElementById('result');
   err.textContent = '';
@@ -74,16 +89,18 @@ function extract() {
 
   const prompt = 'Extract skill keywords from the job description below. Output ONLY JSON in this format: {"skills": ["skill1", "skill2"]}\\n\\nJob description:\\n' + jd;
 
-  fetch('/extract', {
+  fetch('/analyze', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({key: key, prompt: prompt})
+    body: JSON.stringify({key: key, prompt: prompt, mine: mine})
   })
   .then(r => r.json())
   .then(data => {
     if (data.error) { err.textContent = 'Error: ' + data.error; return; }
-    document.getElementById('skills').innerHTML =
-      data.skills.map(s => '<span class="skill">' + s + '</span>').join('');
+    document.getElementById('have').innerHTML =
+      data.have.length ? data.have.map(s => '<span class="tag have">' + s + '</span>').join('') : '<i>None matched</i>';
+    document.getElementById('missing').innerHTML =
+      data.missing.length ? data.missing.map(s => '<span class="tag miss">' + s + '</span>').join('') : '<i>Nothing missing!</i>';
     result.style.display = 'block';
   })
   .catch(e => { err.textContent = 'Request failed: ' + e; });
@@ -91,6 +108,28 @@ function extract() {
 </script>
 </body>
 </html>"""
+
+
+def normalize(s):
+    """Lowercase, strip spaces, for skill name comparison."""
+    return s.strip().lower()
+
+
+# Short skill names need exact match to avoid false positives:
+# e.g. "C" must NOT match "CSS" or "JavaScript".
+ALIASES = {
+    "js": "javascript", "ts": "typescript",
+    "py": "python", "html5": "html", "css3": "css",
+    "node": "node.js", "reactjs": "react",
+}
+
+
+def skills_match(a, b):
+    """Exact match only, with a small alias table. No substring matching."""
+    a, b = normalize(a), normalize(b)
+    if a == b:
+        return True
+    return ALIASES.get(a) == b or ALIASES.get(b) == a
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -103,7 +142,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length).decode("utf-8"))
-        key, prompt = body.get("key", ""), body.get("prompt", "")
+        key = body.get("key", "")
+        prompt = body.get("prompt", "")
+        mine_raw = body.get("mine", "")
+
         payload = {
             "model": MODEL,
             "messages": [{"role": "user", "content": prompt}],
@@ -120,8 +162,18 @@ class Handler(BaseHTTPRequestHandler):
             text = result["choices"][0]["message"]["content"].strip()
             if text.startswith("```"):
                 text = text[text.find("{"):text.rfind("}") + 1]
-            skills = json.loads(text)["skills"]
-            out = {"skills": skills}
+            required = json.loads(text)["skills"]
+
+            my_skills = [normalize(s) for s in mine_raw.split(",") if s.strip()]
+            have, missing = [], []
+            for skill in required:
+                n = normalize(skill)
+                # exact match with aliases (no substring -> avoids C matching CSS)
+                if any(skills_match(skill, m) for m in my_skills):
+                    have.append(skill)
+                else:
+                    missing.append(skill)
+            out = {"have": have, "missing": missing}
         except Exception as e:
             out = {"error": str(e)}
         self.send_response(200)
@@ -134,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("Starting web app...")
+    print("Starting web app v2 (skill gap analyzer)...")
     print("Open your browser: http://localhost:8000")
     print("Press Ctrl+C to stop.")
     HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
